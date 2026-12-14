@@ -5,7 +5,8 @@ django-cors-headers==4.9.0
 django-filter==25.1
 Pillow==12.3.0
 
-# Production only (uncomment / install when deploying with DATABASE_URL set):
-# psycopg2-binary==2.9.9
-# dj-database-url==2.2.0
-# gunicorn==22.0.0
+# Production dependencies (PostgreSQL, WSGI server, static files):
+psycopg2-binary==2.9.10
+dj-database-url==2.2.0
+gunicorn==22.0.0
+whitenoise==6.8.2
