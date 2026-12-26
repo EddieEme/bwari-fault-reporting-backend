@@ -1,5 +1,7 @@
 from django.contrib.auth import get_user_model
-from rest_framework import generics, permissions
+from django.db.models import ProtectedError
+from rest_framework import generics, permissions, status
+from rest_framework.response import Response
 from rest_framework_simplejwt.views import TokenObtainPairView
 
 from .models import School
@@ -71,3 +73,24 @@ class UserDetailView(generics.RetrieveUpdateDestroyAPIView):
     queryset = User.objects.select_related("school").all()
     serializer_class = UserSerializer
     permission_classes = [IsSuperAdmin]
+
+    def destroy(self, request, *args, **kwargs):
+        instance = self.get_object()
+        if instance.pk == request.user.pk:
+            return Response(
+                {"detail": "You cannot delete your own account."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            self.perform_destroy(instance)
+        except ProtectedError:
+            return Response(
+                {
+                    "detail": (
+                        "Cannot delete this user because they are referenced by existing "
+                        "fault reports or maintenance logs."
+                    )
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return Response(status=status.HTTP_204_NO_CONTENT)

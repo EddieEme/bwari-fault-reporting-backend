@@ -68,7 +68,9 @@ class UserSerializer(serializers.ModelSerializer):
     # omitted, a random temporary password is generated (see create()) --
     # this prototype has no "invite" email step to deliver it, so a real
     # deployment should add one before going live.
-    password = serializers.CharField(write_only=True, required=False, min_length=8)
+    password = serializers.CharField(
+        write_only=True, required=False, allow_blank=True, allow_null=True
+    )
     temporaryPassword = serializers.SerializerMethodField()
 
     class Meta:
@@ -92,6 +94,13 @@ class UserSerializer(serializers.ModelSerializer):
         data = super().to_representation(instance)
         data["name"] = instance.get_full_name() or instance.username
         return data
+
+    def validate_password(self, value):
+        if value in (None, ""):
+            return None
+        if len(value) < 8:
+            raise serializers.ValidationError("Ensure this field has at least 8 characters.")
+        return value
 
     def get_temporaryPassword(self, obj):
         # Only populated in the response right after create(); never stored
