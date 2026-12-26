@@ -1,6 +1,7 @@
 from django.db.models import Count, Q
 from django.shortcuts import get_object_or_404
 from rest_framework import generics, permissions, status
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -72,6 +73,7 @@ class FaultStatusUpdateView(APIView):
     """PATCH /api/v1/faults/:id/status/ -- UC-06, Bwari LEA Officer only."""
 
     permission_classes = [permissions.IsAuthenticated, IsLEAOfficer]
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
 
     def patch(self, request, pk):
         fault = get_object_or_404(FaultReport, pk=pk)

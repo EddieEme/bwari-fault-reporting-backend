@@ -1,8 +1,9 @@
 from django.contrib.auth import get_user_model
+from django.core.validators import FileExtensionValidator
 from rest_framework import serializers
 
 from core.models import School
-from .models import FaultReport, MaintenanceLog
+from .models import FaultReport, MaintenanceLog, validate_photo_size
 from .utils import ALLOWED_TRANSITIONS
 
 User = get_user_model()
@@ -44,18 +45,32 @@ class MaintenanceLogSerializer(serializers.ModelSerializer):
     status = serializers.CharField(source="new_status")
     note = serializers.CharField(source="official_notes")
     proofPhotoUrl = serializers.SerializerMethodField()
+    photoUrl = serializers.SerializerMethodField()
     createdAt = serializers.DateTimeField(source="timestamp")
     officer = ReporterSummarySerializer(source="updated_by", read_only=True)
 
     class Meta:
         model = MaintenanceLog
-        fields = ["id", "faultReportId", "updatedBy", "status", "note", "proofPhotoUrl", "createdAt", "officer"]
+        fields = [
+            "id",
+            "faultReportId",
+            "updatedBy",
+            "status",
+            "note",
+            "proofPhotoUrl",
+            "photoUrl",
+            "createdAt",
+            "officer",
+        ]
 
     def get_proofPhotoUrl(self, obj):
         request = self.context.get("request")
-        if obj.proof_photo and request:
-            return request.build_absolute_uri(obj.proof_photo.url)
+        if obj.proof_photo:
+            return request.build_absolute_uri(obj.proof_photo.url) if request else obj.proof_photo.url
         return None
+
+    def get_photoUrl(self, obj):
+        return self.get_proofPhotoUrl(obj)
 
 
 class FaultReportSerializer(serializers.ModelSerializer):
@@ -67,6 +82,7 @@ class FaultReportSerializer(serializers.ModelSerializer):
     severity = serializers.CharField(source="urgency")
     location = serializers.CharField(source="facility_location")
     photoUrl = serializers.SerializerMethodField()
+    resolutionPhotoUrl = serializers.SerializerMethodField()
     createdAt = serializers.DateTimeField(source="created_at", read_only=True)
     updatedAt = serializers.DateTimeField(source="updated_at", read_only=True)
     school = SchoolSummarySerializer(read_only=True)
@@ -86,6 +102,7 @@ class FaultReportSerializer(serializers.ModelSerializer):
             "description",
             "title",
             "photoUrl",
+            "resolutionPhotoUrl",
             "status",
             "createdAt",
             "updatedAt",
@@ -96,8 +113,22 @@ class FaultReportSerializer(serializers.ModelSerializer):
 
     def get_photoUrl(self, obj):
         request = self.context.get("request")
-        if obj.damage_photo and request:
-            return request.build_absolute_uri(obj.damage_photo.url)
+        if obj.damage_photo:
+            return request.build_absolute_uri(obj.damage_photo.url) if request else obj.damage_photo.url
+        return None
+
+    def get_resolutionPhotoUrl(self, obj):
+        request = self.context.get("request")
+        if obj.resolution_photo:
+            return (
+                request.build_absolute_uri(obj.resolution_photo.url)
+                if request
+                else obj.resolution_photo.url
+            )
+        # Fallback to any RESOLVED log's proof_photo without triggering extra queries
+        for log in reversed(list(obj.logs.all())):
+            if log.new_status == FaultReport.Status.RESOLVED and log.proof_photo:
+                return request.build_absolute_uri(log.proof_photo.url) if request else log.proof_photo.url
         return None
 
 
@@ -189,9 +220,38 @@ class FaultStatusUpdateSerializer(serializers.Serializer):
     non-deletable MaintenanceLog row (NFR-04).
     """
 
-    status = serializers.ChoiceField(choices=FaultReport.Status.choices)
+    status = FlexibleChoiceField(choices=FaultReport.Status.choices)
     note = serializers.CharField(source="official_notes", allow_blank=False)
     proofPhoto = serializers.ImageField(required=False, allow_null=True)
+
+    def to_internal_value(self, data):
+        if hasattr(data, "copy"):
+            data = data.copy()
+        elif isinstance(data, dict):
+            data = dict(data)
+
+        if hasattr(data, "__setitem__"):
+            if "proofPhoto" not in data:
+                for alias in ("resolution_photo", "resolutionPhoto", "proof_photo", "photo", "photoFile"):
+                    if alias in data and data.get(alias) not in ("", None, "null", "undefined"):
+                        if hasattr(data, "setlist") and hasattr(data, "getlist"):
+                            data.setlist("proofPhoto", data.getlist(alias))
+                        else:
+                            data["proofPhoto"] = data[alias]
+                        break
+
+            raw_photo = data.get("proofPhoto")
+            if raw_photo in ("", None, "null", "undefined"):
+                data.pop("proofPhoto", None)
+
+        return super().to_internal_value(data)
+
+    def validate_proofPhoto(self, value):
+        if value is None:
+            return None
+        FileExtensionValidator(allowed_extensions=["jpg", "jpeg", "png", "webp"])(value)
+        validate_photo_size(value)
+        return value
 
     def validate(self, attrs):
         fault = self.context["fault"]
@@ -209,14 +269,22 @@ class FaultStatusUpdateSerializer(serializers.Serializer):
         previous_status = fault.status
         new_status = self.validated_data["status"]
 
+        proof_photo = self.validated_data.get("proofPhoto")
+
         MaintenanceLog.objects.create(
             fault_report=fault,
             updated_by=officer,
             previous_status=previous_status,
             new_status=new_status,
             official_notes=self.validated_data["official_notes"],
-            proof_photo=self.validated_data.get("proofPhoto"),
+            proof_photo=proof_photo,
         )
         fault.status = new_status
-        fault.save(update_fields=["status", "updated_at"])
+        update_fields = ["status", "updated_at"]
+        if proof_photo and new_status == FaultReport.Status.RESOLVED:
+            if hasattr(proof_photo, "seek"):
+                proof_photo.seek(0)
+            fault.resolution_photo = proof_photo
+            update_fields.append("resolution_photo")
+        fault.save(update_fields=update_fields)
         return fault

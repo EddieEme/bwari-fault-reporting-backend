@@ -58,6 +58,15 @@ class FaultReport(models.Model):
             validate_photo_size,
         ],
     )
+    resolution_photo = models.ImageField(
+        upload_to="resolutions/",
+        null=True,
+        blank=True,
+        validators=[
+            FileExtensionValidator(allowed_extensions=["jpg", "jpeg", "png", "webp"]),
+            validate_photo_size,
+        ],
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     # Implementation addition beyond the printed dictionary: needed to compute
     # average-resolution-time analytics (UC-07) without scanning the log table.
